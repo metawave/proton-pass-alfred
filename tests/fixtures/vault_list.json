@@ -1,12 +1,9 @@
 {
   "vaults": [
     {
-      "name": "Personal",
-      "share_id": "SHARE_PERSONAL"
-    },
-    {
-      "name": "Work",
-      "share_id": "SHARE_WORK"
+      "name": "alfred-ci",
+      "vault_id": "ird5ORdK0KlPgl0k3RcXILldiEaCXtVLt9MJOAe60W885w1K08Rvs89-uo0h8kpTSakQx4nH9yqXOuuTdGlsew==",
+      "share_id": "vd3G_GR7MCAhmmpo-B4GIDmBp2OaPRvP6P1F6Mvw86pYesTrE7KT7x2g1B2iXm03eIKwCjQE2_FpTGszfc5Z8Q=="
     }
   ]
 }

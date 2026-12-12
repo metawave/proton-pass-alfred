@@ -50,9 +50,10 @@ jobs:
           echo "Tested against pass-cli $version (${{ matrix.os }})" >> "$GITHUB_STEP_SUMMARY"
       - name: Show installed version
         run: pass-cli --version
-      - name: Test (contract, smoke and optional integration tests)
+      - name: Test (contract, smoke and integration tests)
         env:
           REQUIRE_PASS_CLI: "1"
+          REQUIRE_INTEGRATION_TESTS: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.head.repo.fork) && '1' || '' }}
           PROTON_PASS_PERSONAL_ACCESS_TOKEN: ${{ secrets.PROTON_PASS_TEST_TOKEN }}
         run: python3 -m unittest discover -s tests -t . -v
       - name: Report incompatibility as issue
@@ -66,5 +67,5 @@ jobs:
           title="pass-cli $VERSION is not compatible ($OS)"
           open_issues=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq 'length')
           if [ "$open_issues" -eq 0 ]; then
-            gh issue create --title "$title" --body "The scheduled compatibility check failed with pass-cli $VERSION on $OS: $RUN_URL"
+            gh issue create --title "$title" --body "The scheduled check failed with pass-cli $VERSION on $OS: $RUN_URL. Either pass-cli changed incompatibly or the test token (secret PROTON_PASS_TEST_TOKEN) is invalid or expired."
           fi

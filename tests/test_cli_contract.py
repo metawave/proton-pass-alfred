@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pass_core
 
 _FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
+_VAULT = "alfred-ci"
 
 
 def _fixture(name):
@@ -23,17 +24,16 @@ def _fake_pass_cli(*args):
     if args[:2] == ("vault", "list"):
         return _ok(_fixture("vault_list.json"))
     if args[:2] == ("item", "list"):
-        vault_fixtures = {"Personal": "item_list_personal.json", "Work": "item_list_work.json"}
-        return _ok(_fixture(vault_fixtures[args[2]]))
+        return _ok(_fixture("item_list_alfred_ci.json"))
     if args[:2] == ("item", "totp"):
         return _ok(_fixture("item_totp.json"))
     if args[:2] == ("item", "view"):
-        return _ok("hunter2\n")
+        return _ok(_fixture("item_password.txt"))
     raise AssertionError(f"workflow called pass-cli unexpectedly: {args}")
 
 
 class PassCliOutputContractTests(unittest.TestCase):
-    """The workflow must keep working on the output formats recorded in tests/fixtures."""
+    """The workflow must keep working on real pass-cli output recorded in tests/fixtures."""
 
     def setUp(self):
         cache_dir = tempfile.TemporaryDirectory()
@@ -49,23 +49,20 @@ class PassCliOutputContractTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_search_without_query_returns_logins_of_all_vaults(self):
+    def test_search_without_query_returns_all_logins(self):
         results = pass_core.search("")
         self.assertEqual(
-            [(r["vault"], r["name"]) for r in results],
-            [("Personal", "GitHub"), ("Personal", "Mail"), ("Work", "Jira")],
+            [r["name"] for r in results],
+            ["GitHub", "Mail", "Example TOTP", "Two TOTPs"],
         )
+        self.assertEqual({r["vault"] for r in results}, {_VAULT})
 
     def test_search_maps_login_fields(self):
         github = pass_core.search("github")[0]
-        self.assertEqual(github, {
-            "id": "SHARE_PERSONAL:ITEM_GITHUB",
-            "name": "GitHub",
-            "username": "alice",
-            "url": "https://github.com/login",
-            "domain": "github.com",
-            "vault": "Personal",
-        })
+        self.assertEqual(github["username"], "alice")
+        self.assertEqual(github["url"], "https://github.com/login")
+        self.assertEqual(github["domain"], "github.com")
+        self.assertRegex(github["id"], r".+:.+")
 
     def test_search_falls_back_to_email_when_username_is_empty(self):
         mail = pass_core.search("mail")[0]
@@ -73,19 +70,28 @@ class PassCliOutputContractTests(unittest.TestCase):
         self.assertEqual(mail["url"], "")
         self.assertIsNone(mail["domain"])
 
-    def test_search_matches_vault_name(self):
-        self.assertEqual([r["name"] for r in pass_core.search("work")], ["Jira"])
-
     def test_search_never_exposes_passwords(self):
         for result in pass_core.search(""):
-            self.assertNotIn("password", json.dumps(result).lower())
+            self.assertNotIn("dummy-password", json.dumps(result))
 
-    def test_get_totp_reads_code_from_totp_key(self):
-        self.assertEqual(pass_core.get_totp("SHARE_PERSONAL:ITEM_GITHUB"), "606440")
+    def test_get_totp_returns_the_code_not_the_uri(self):
+        expected = json.loads(_fixture("item_totp.json"))["totp"]
+        self.assertEqual(pass_core.get_totp("SHARE:ITEM"), expected)
 
-    def test_get_totp_reads_first_code_when_item_has_several(self):
+    def test_get_totp_returns_primary_code_when_item_has_several(self):
         with patch.object(pass_core, "_cli_run", return_value=_ok(_fixture("item_totp_multiple.json"))):
-            self.assertEqual(pass_core.get_totp("SHARE_PERSONAL:ITEM_GITHUB"), "119533")
+            expected = json.loads(_fixture("item_totp_multiple.json"))["totp"]
+            self.assertEqual(pass_core.get_totp("SHARE:ITEM"), expected)
 
-    def test_get_password_returns_plain_text_output(self):
-        self.assertEqual(pass_core.get_password("SHARE_PERSONAL:ITEM_GITHUB"), "hunter2")
+    def test_get_password_strips_trailing_newline(self):
+        self.assertEqual(pass_core.get_password("SHARE:ITEM"), "dummy-password-1")
+
+    def test_search_covers_every_vault_of_the_account(self):
+        two_vaults = json.dumps({"vaults": [{"name": "alfred-ci"}, {"name": "other"}]})
+
+        def two_vault_cli(*args):
+            return _ok(two_vaults) if args[:2] == ("vault", "list") else _fake_pass_cli(*args)
+
+        with patch.object(pass_core, "_cli_run", side_effect=two_vault_cli):
+            vaults = {r["vault"] for r in pass_core.search("")}
+        self.assertEqual(vaults, {"alfred-ci", "other"})

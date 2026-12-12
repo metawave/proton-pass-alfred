@@ -1,0 +1,158 @@
+{
+  "items": [
+    {
+      "id": "cgB0_8HU6onEW3efgx2B7Lx5GfvSWE0m_Buo6KXv5D52aXrxAW_5LprxXy_eWtZIGTzRkthl4O-kbMwk1HxdRQ==",
+      "share_id": "vd3G_GR7MCAhmmpo-B4GIDmBp2OaPRvP6P1F6Mvw86pYesTrE7KT7x2g1B2iXm03eIKwCjQE2_FpTGszfc5Z8Q==",
+      "vault_id": "ird5ORdK0KlPgl0k3RcXILldiEaCXtVLt9MJOAe60W885w1K08Rvs89-uo0h8kpTSakQx4nH9yqXOuuTdGlsew==",
+      "content": {
+        "title": "GitHub",
+        "note": "",
+        "item_uuid": "136fb3c8-e92a-45c8-8b98-52b6e05e0968",
+        "content": {
+          "Login": {
+            "email": "",
+            "username": "alice",
+            "password": "dummy-password-1",
+            "urls": [
+              "https://github.com/login",
+              "https://github.com"
+            ],
+            "totp_uri": "",
+            "passkeys": [],
+            "autofill_urls": [
+              {
+                "url": "https://github.com/login",
+                "mode": "Default"
+              },
+              {
+                "url": "https://github.com",
+                "mode": "Default"
+              }
+            ]
+          }
+        },
+        "extra_fields": [],
+        "platform_specific": null,
+        "custom_icon": null
+      },
+      "state": "Active",
+      "flags": [],
+      "create_time": "2026-12-12T13:43:12",
+      "modify_time": "2026-12-12T13:43:12",
+      "last_use_time": null,
+      "pinned": false
+    },
+    {
+      "id": "CWI1AJvy_kpaQTbxatxc0FclrlOJ6OMfQokEsR9Tgv8qy5cm0bjd5bnzaB1E6JvWoP_uNPfCs3qZGSSb6QCygQ==",
+      "share_id": "vd3G_GR7MCAhmmpo-B4GIDmBp2OaPRvP6P1F6Mvw86pYesTrE7KT7x2g1B2iXm03eIKwCjQE2_FpTGszfc5Z8Q==",
+      "vault_id": "ird5ORdK0KlPgl0k3RcXILldiEaCXtVLt9MJOAe60W885w1K08Rvs89-uo0h8kpTSakQx4nH9yqXOuuTdGlsew==",
+      "content": {
+        "title": "Mail",
+        "note": "",
+        "item_uuid": "d8aa0001-8c01-4881-8a46-dcd143b0dc52",
+        "content": {
+          "Login": {
+            "email": "alice@example.org",
+            "username": "",
+            "password": "dummy-password-2",
+            "urls": [],
+            "totp_uri": "",
+            "passkeys": [],
+            "autofill_urls": []
+          }
+        },
+        "extra_fields": [],
+        "platform_specific": null,
+        "custom_icon": null
+      },
+      "state": "Active",
+      "flags": [],
+      "create_time": "2026-12-12T13:43:14",
+      "modify_time": "2026-12-12T13:43:14",
+      "last_use_time": null,
+      "pinned": false
+    },
+    {
+      "id": "Neh-_VWFC1AMUGdjAWv3KUH6Zf0GyUNCOuTsSZuwTNZdEwFPtB46DGRU8uVLOrFSx1EtFCPd_EV0c8X0psMs-Q==",
+      "share_id": "vd3G_GR7MCAhmmpo-B4GIDmBp2OaPRvP6P1F6Mvw86pYesTrE7KT7x2g1B2iXm03eIKwCjQE2_FpTGszfc5Z8Q==",
+      "vault_id": "ird5ORdK0KlPgl0k3RcXILldiEaCXtVLt9MJOAe60W885w1K08Rvs89-uo0h8kpTSakQx4nH9yqXOuuTdGlsew==",
+      "content": {
+        "title": "Example TOTP",
+        "note": "",
+        "item_uuid": "8ac8006e-a3fc-4614-8aac-975d2c41998c",
+        "content": {
+          "Login": {
+            "email": "",
+            "username": "bob",
+            "password": "dummy-password-3",
+            "urls": [
+              "https://example.com"
+            ],
+            "totp_uri": "otpauth://totp/Example:bob?secret=JBSWY3DPEHPK3PXP&issuer=Example",
+            "passkeys": [],
+            "autofill_urls": [
+              {
+                "url": "https://example.com",
+                "mode": "Default"
+              }
+            ]
+          }
+        },
+        "extra_fields": [],
+        "platform_specific": null,
+        "custom_icon": null
+      },
+      "state": "Active",
+      "flags": [],
+      "create_time": "2026-12-12T13:43:15",
+      "modify_time": "2026-12-12T13:43:15",
+      "last_use_time": null,
+      "pinned": false
+    },
+    {
+      "id": "i0mvEL7jhgWhjHBO3pd7g_2__zeMigch7N-CcIElirBNz_0W6RO1-kVERH8BB0N63v5KQVFEFZvrJjwuXhTuTA==",
+      "share_id": "vd3G_GR7MCAhmmpo-B4GIDmBp2OaPRvP6P1F6Mvw86pYesTrE7KT7x2g1B2iXm03eIKwCjQE2_FpTGszfc5Z8Q==",
+      "vault_id": "ird5ORdK0KlPgl0k3RcXILldiEaCXtVLt9MJOAe60W885w1K08Rvs89-uo0h8kpTSakQx4nH9yqXOuuTdGlsew==",
+      "content": {
+        "title": "Two TOTPs",
+        "note": "",
+        "item_uuid": "5c801c8e-dca8-4f57-881b-2f6f3f16162f",
+        "content": {
+          "Login": {
+            "email": "",
+            "username": "carol",
+            "password": "dummy-password-4",
+            "urls": [
+              "https://multi.example.com"
+            ],
+            "totp_uri": "otpauth://totp/Multi:carol?secret=JBSWY3DPEHPK3PXP&issuer=Multi",
+            "passkeys": [],
+            "autofill_urls": [
+              {
+                "url": "https://multi.example.com",
+                "mode": "Default"
+              }
+            ]
+          }
+        },
+        "extra_fields": [
+          {
+            "name": "Admin 2FA",
+            "content": {
+              "Totp": "otpauth://totp/Multi:admin?secret=GEZDGNBVGY3TQOJQ&issuer=Multi"
+            }
+          }
+        ],
+        "platform_specific": null,
+        "custom_icon": null
+      },
+      "state": "Active",
+      "flags": [],
+      "create_time": "2026-12-12T13:43:16",
+      "modify_time": "2026-12-12T13:43:16",
+      "last_use_time": null,
+      "pinned": false
+    }
+  ],
+  "folders": []
+}
