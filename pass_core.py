@@ -17,6 +17,20 @@ _VAULT_CACHE_TTL = 300
 _SAFE_DOMAIN = re.compile(r'^[a-zA-Z0-9]([a-zA-Z0-9\-.]{0,251}[a-zA-Z0-9])?$')
 _WORKFLOW_DIR = os.path.dirname(os.path.abspath(__file__))
 _NOTIFIER = shutil.which("terminal-notifier")
+DEFAULT_CLIPBOARD_TIMEOUT = 30
+
+
+def clipboard_timeout():
+    """Seconds until copied secrets are cleared, set in the workflow configuration; 0 keeps them."""
+    try:
+        seconds = int(os.environ.get("clipboard_timeout", ""))
+    except ValueError:
+        return DEFAULT_CLIPBOARD_TIMEOUT
+    return seconds if seconds >= 0 else DEFAULT_CLIPBOARD_TIMEOUT
+
+
+def favicons_enabled():
+    return os.environ.get("load_favicons", "1") != "0"
 
 
 def _resolve_cli():

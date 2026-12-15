@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://woody.metawave.ch/repos/36"><img src="https://woody.metawave.ch/api/badges/36/status.svg?events=push%2Ctag" alt="Build Status"></a>
+  <a href="https://github.com/metawave/proton-pass-alfred/actions/workflows/ci.yml"><img src="https://github.com/metawave/proton-pass-alfred/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
 </p>
 
 <p align="center">
@@ -30,18 +30,28 @@ Download the `.alfredworkflow` from [Releases](../../releases) and double-click 
 
 ## Usage
 
-Type `pp` to search your vault. On first use you'll be prompted to log in via browser.
+Type `pp` (or your configured keyword) to search your vault. On first use you'll be prompted to log in via browser.
 
 | Shortcut | Action |
 |----------|--------|
-| `Enter` | Copy password (clears after 30s)* |
+| `Enter` | Copy password (clears after the clipboard timeout)* |
 | `Cmd+Enter` | Copy username |
-| `Alt+Enter` | Copy TOTP (clears after 30s) |
+| `Alt+Enter` | Copy TOTP (clears after the clipboard timeout) |
 | `Shift+Enter` | Open URL |
 
 *Copying secrets takes 1-2s as they are fetched on demand from pass-cli and never cached.
 
 All vaults are searched simultaneously. You can optionally assign a hotkey in Alfred's workflow settings.
+
+## Configuration
+
+Open the workflow in Alfred Preferences and click *Configure Workflow…*. Your settings survive workflow updates.
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| Keyword | `pp` | Keyword to search your vault |
+| Clipboard timeout | `30` | Seconds until copied passwords and TOTP codes are cleared; `0` never clears them. Invalid values fall back to 30. |
+| Favicons | on | Fetches website icons from `icons.bitwarden.net`. Turn off to avoid this network request; already cached icons are still shown. |
 
 ## Compatibility with pass-cli
 
@@ -67,8 +77,8 @@ Run the tests locally with `python3 -m unittest discover -s tests -t .`.
 
 - **No secrets on disk** — only vault names and website favicons are cached
 - **No shell execution** — all external commands use safe argument lists
-- **Clipboard auto-clear** — passwords and TOTP codes are removed after 30s
-- **No network calls** except to `pass-cli` and a public favicon CDN
+- **Clipboard auto-clear** — passwords and TOTP codes are removed after 30s (configurable)
+- **No network calls** except to `pass-cli` and a public favicon CDN (can be turned off)
 
 ## Disclaimer
 
