@@ -1,0 +1,58 @@
+name: pass-cli compatibility
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    name: Latest pass-cli on macOS
+    runs-on: macos-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the latest pass-cli
+        id: install
+        run: |
+          set -euo pipefail
+          listing=$(curl -fsSL https://proton.me/download/pass-cli/versions.json)
+          version=$(jq -r '.passCliVersions.version' <<< "$listing")
+          url=$(jq -r '.passCliVersions.urls.macos.aarch64.url' <<< "$listing")
+          expected_hash=$(jq -r '.passCliVersions.urls.macos.aarch64.hash' <<< "$listing")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/pass-cli"
+          curl -fsSL -o "$RUNNER_TEMP/pass-cli/pass-cli" "$url"
+          echo "$expected_hash  $RUNNER_TEMP/pass-cli/pass-cli" | shasum -a 256 -c -
+          chmod +x "$RUNNER_TEMP/pass-cli/pass-cli"
+          echo "$RUNNER_TEMP/pass-cli" >> "$GITHUB_PATH"
+          echo "Tested against pass-cli $version (macOS)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Show installed version
+        run: pass-cli --version
+      - name: Test (contract, smoke and integration tests)
+        env:
+          REQUIRE_PASS_CLI: "1"
+          # Pull requests from forks get no repository secrets, so only there the integration tests may be skipped.
+          REQUIRE_INTEGRATION_TESTS: ${{ github.event.pull_request.head.repo.fork != true && '1' || '' }}
+          PROTON_PASS_PERSONAL_ACCESS_TOKEN: ${{ secrets.PROTON_PASS_TEST_TOKEN }}
+        run: python3 -m unittest discover -s tests -t . -v
+      - name: Report incompatibility as issue
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.install.outputs.version || 'unknown' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="pass-cli $VERSION is not compatible (macOS)"
+          open_issues=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq 'length')
+          if [ "$open_issues" -eq 0 ]; then
+            gh issue create --title "$title" --body "The scheduled check failed with pass-cli $VERSION on macOS: $RUN_URL. Either pass-cli changed incompatibly or the test token (secret PROTON_PASS_TEST_TOKEN) is invalid or expired."
+          fi
