@@ -22,7 +22,14 @@ LOGIN_ITEM = make_item(
 )
 
 try:
-    from pass_core import fetch_missing_icons, icon_path, is_logged_in, search, validate
+    from pass_core import (
+        favicons_enabled,
+        fetch_missing_icons,
+        icon_path,
+        is_logged_in,
+        search,
+        validate,
+    )
     validate()
 except RuntimeError:
     import traceback
@@ -108,7 +115,8 @@ def run():
             domains.append(domain)
 
     alfred_json(items)
-    fetch_missing_icons(domains)
+    if favicons_enabled():
+        fetch_missing_icons(domains)
 
 
 if __name__ == "__main__":

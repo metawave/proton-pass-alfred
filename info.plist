@@ -61,7 +61,7 @@
 				<key>escaping</key>
 				<integer>102</integer>
 				<key>keyword</key>
-				<string>pp</string>
+				<string>{var:keyword}</string>
 				<key>queuedelaycustom</key>
 				<integer>3</integer>
 				<key>queuedelayimmediatelyinitially</key>
@@ -158,11 +158,16 @@ Requirements:
 - Python 3 (macOS built-in)
 
 Usage:
-- Type 'pp' to search your vault
-- Enter: Copy password (auto-clears after 30s)
+- Type 'pp' (or your configured keyword) to search your vault
+- Enter: Copy password (auto-clears after 30s by default)
 - Cmd+Enter: Copy username
-- Alt+Enter: Copy TOTP (auto-clears after 30s)
+- Alt+Enter: Copy TOTP (auto-clears after 30s by default)
 - Shift+Enter: Open URL in browser
+
+Settings (Configure Workflow…):
+- Keyword: default 'pp'
+- Clipboard timeout: seconds until copied secrets are cleared, 0 = never
+- Load favicons: fetch website icons from icons.bitwarden.net
 
 No secrets on disk. No shell injection.</string>
 	<key>uidata</key>
@@ -190,7 +195,69 @@ No secrets on disk. No shell injection.</string>
 		</dict>
 	</dict>
 	<key>userconfigurationconfig</key>
-	<array/>
+	<array>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>default</key>
+				<string>pp</string>
+				<key>placeholder</key>
+				<string>pp</string>
+				<key>required</key>
+				<true/>
+				<key>trim</key>
+				<true/>
+			</dict>
+			<key>description</key>
+			<string>Keyword to search your vault.</string>
+			<key>label</key>
+			<string>Keyword</string>
+			<key>type</key>
+			<string>textfield</string>
+			<key>variable</key>
+			<string>keyword</string>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>default</key>
+				<string>30</string>
+				<key>placeholder</key>
+				<string>30</string>
+				<key>required</key>
+				<false/>
+				<key>trim</key>
+				<true/>
+			</dict>
+			<key>description</key>
+			<string>Seconds until copied passwords and TOTP codes are cleared from the clipboard. 0 = never clear.</string>
+			<key>label</key>
+			<string>Clipboard timeout</string>
+			<key>type</key>
+			<string>textfield</string>
+			<key>variable</key>
+			<string>clipboard_timeout</string>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>default</key>
+				<true/>
+				<key>required</key>
+				<false/>
+				<key>text</key>
+				<string>Load website icons</string>
+			</dict>
+			<key>description</key>
+			<string>Fetches favicons of your login URLs from icons.bitwarden.net. Turn off to avoid this network request.</string>
+			<key>label</key>
+			<string>Favicons</string>
+			<key>type</key>
+			<string>checkbox</string>
+			<key>variable</key>
+			<string>load_favicons</string>
+		</dict>
+	</array>
 	<key>version</key>
 	<string>1.0.2</string>
 	<key>webaddress</key>

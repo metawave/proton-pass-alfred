@@ -3,6 +3,7 @@ import sys
 
 from pass_core import (
     clipboard_set,
+    clipboard_timeout,
     get_password,
     get_totp,
     lock,
@@ -12,11 +13,17 @@ from pass_core import (
     validate,
 )
 
-try:
-    validate()
-except RuntimeError as e:
-    notify(str(e))
-    sys.exit(1)
+
+def copied_message(what, clear_after):
+    if clear_after > 0:
+        return f"{what} copied (clears in {clear_after}s)"
+    return f"{what} copied"
+
+
+def copy_secret(secret, what):
+    clear_after = clipboard_timeout()
+    clipboard_set(secret, clear_after=clear_after)
+    notify(copied_message(what, clear_after))
 
 
 def run():
@@ -40,8 +47,7 @@ def run():
     if action == "password":
         pw = get_password(item_id)
         if pw:
-            clipboard_set(pw, clear_after=30)
-            notify("Password copied (clears in 30s)")
+            copy_secret(pw, "Password")
         else:
             notify("Could not get password")
 
@@ -55,8 +61,7 @@ def run():
     elif action == "totp":
         code = get_totp(item_id)
         if code:
-            clipboard_set(code, clear_after=30)
-            notify("TOTP copied (clears in 30s)")
+            copy_secret(code, "TOTP")
         else:
             notify("Could not get TOTP")
 
@@ -70,4 +75,9 @@ def run():
 
 
 if __name__ == "__main__":
+    try:
+        validate()
+    except RuntimeError as e:
+        notify(str(e))
+        sys.exit(1)
     run()
