@@ -74,11 +74,15 @@ def unlock():
     return _cli_run("login").returncode == 0
 
 
-def lock():
+def _clear_vault_cache():
     try:
         os.remove(_VAULT_CACHE)
     except OSError:
         pass
+
+
+def lock():
+    _clear_vault_cache()
     _cli_run("logout")
 
 
@@ -162,11 +166,15 @@ def _matches_query(entry, terms):
 def _fetch_vault_items(vault_name):
     r = _cli_run("item", "list", vault_name, "--filter-type", "login", "--output", "json", "--show-secrets")
     if r.returncode != 0:
-        return []
+        return None
     try:
-        return json.loads(r.stdout).get("items", [])
+        data = json.loads(r.stdout)
     except (json.JSONDecodeError, ValueError):
-        return []
+        return None
+    if not isinstance(data, dict):
+        return None
+    items = data.get("items", [])
+    return items if isinstance(items, list) else None
 
 
 def search(query=""):
@@ -178,8 +186,12 @@ def search(query=""):
         return []
     terms = query.lower().split()
     results = []
+    any_succeeded = False
     with ThreadPoolExecutor(max_workers=min(len(vault_names), 8)) as pool:
         for vault_name, raw_items in zip(vault_names, pool.map(_fetch_vault_items, vault_names)):
+            if raw_items is None:
+                continue
+            any_succeeded = True
             for entry in raw_items:
                 parsed = _parse_entry(entry, vault_name)
                 if not parsed:
@@ -187,6 +199,9 @@ def search(query=""):
                 if terms and not _matches_query(parsed, terms):
                     continue
                 results.append(parsed)
+    if not any_succeeded:
+        _clear_vault_cache()
+        return None
     return results
 
 
