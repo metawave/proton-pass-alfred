@@ -383,5 +383,64 @@ class FetchMissingIconsTests(unittest.TestCase):
         popen.assert_not_called()
 
 
+class CliRunTests(unittest.TestCase):
+    def test_uses_default_cli_timeout(self):
+        with (
+            patch.object(pass_core, "_CLI", "/usr/bin/pass-cli"),
+            patch.object(pass_core.subprocess, "run", return_value=_cp()) as m,
+        ):
+            pass_core._cli_run("vault", "list")
+        self.assertEqual(m.call_args.kwargs["timeout"], pass_core._CLI_TIMEOUT)
+
+    def test_forwards_custom_timeout(self):
+        with (
+            patch.object(pass_core, "_CLI", "/usr/bin/pass-cli"),
+            patch.object(pass_core.subprocess, "run", return_value=_cp()) as m,
+        ):
+            pass_core._cli_run("login", timeout=180)
+        self.assertEqual(m.call_args.kwargs["timeout"], 180)
+
+    def test_returns_timeout_error_result_on_timeout_expired(self):
+        err = subprocess.TimeoutExpired(cmd=["pass-cli", "login"], timeout=180)
+        with (
+            patch.object(pass_core, "_CLI", "/usr/bin/pass-cli"),
+            patch.object(pass_core.subprocess, "run", side_effect=err),
+        ):
+            result = pass_core._cli_run("login", timeout=180)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr, "timeout")
+
+
+class UnlockTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self._cache_path = os.path.join(self._tmp.name, "vaults.json")
+        patcher = patch.object(pass_core, "_VAULT_CACHE", self._cache_path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_uses_login_timeout_and_clears_existing_vault_cache(self):
+        with open(self._cache_path, "w") as f:
+            json.dump([{"name": "Stale"}], f)
+        with patch.object(pass_core, "_cli_run", return_value=_cp(returncode=0)) as m:
+            self.assertTrue(pass_core.unlock())
+        m.assert_called_once_with("login", timeout=pass_core._LOGIN_TIMEOUT)
+        self.assertFalse(os.path.exists(self._cache_path))
+
+    def test_succeeds_when_vault_cache_does_not_exist(self):
+        with patch.object(pass_core, "_cli_run", return_value=_cp(returncode=0)):
+            self.assertTrue(pass_core.unlock())
+        self.assertFalse(os.path.exists(self._cache_path))
+
+    def test_keeps_vault_cache_when_login_fails(self):
+        with open(self._cache_path, "w") as f:
+            json.dump([{"name": "Existing"}], f)
+        with patch.object(pass_core, "_cli_run", return_value=_cp(returncode=1, stderr="failed")) as m:
+            self.assertFalse(pass_core.unlock())
+        m.assert_called_once_with("login", timeout=pass_core._LOGIN_TIMEOUT)
+        self.assertTrue(os.path.exists(self._cache_path))
+
+
 if __name__ == "__main__":
     unittest.main()
