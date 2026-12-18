@@ -160,13 +160,21 @@ def _matches_query(entry, terms):
 
 
 def _fetch_vault_items(vault_name):
+    # pass-cli omits username, email, and urls without --show-secrets;
+    # parse immediately so password, totp_uri, and other secrets are discarded right away.
     r = _cli_run("item", "list", vault_name, "--filter-type", "login", "--output", "json", "--show-secrets")
     if r.returncode != 0:
         return []
     try:
-        return json.loads(r.stdout).get("items", [])
+        raw_items = json.loads(r.stdout).get("items") or []
     except (json.JSONDecodeError, ValueError):
         return []
+    entries = []
+    for item in raw_items:
+        parsed = _parse_entry(item, vault_name)
+        if parsed:
+            entries.append(parsed)
+    return entries
 
 
 def search(query=""):
@@ -179,14 +187,11 @@ def search(query=""):
     terms = query.lower().split()
     results = []
     with ThreadPoolExecutor(max_workers=min(len(vault_names), 8)) as pool:
-        for vault_name, raw_items in zip(vault_names, pool.map(_fetch_vault_items, vault_names)):
-            for entry in raw_items:
-                parsed = _parse_entry(entry, vault_name)
-                if not parsed:
+        for entries in pool.map(_fetch_vault_items, vault_names):
+            for entry in entries:
+                if terms and not _matches_query(entry, terms):
                     continue
-                if terms and not _matches_query(parsed, terms):
-                    continue
-                results.append(parsed)
+                results.append(entry)
     return results
 
 
