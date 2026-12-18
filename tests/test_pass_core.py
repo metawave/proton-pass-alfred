@@ -169,9 +169,12 @@ class ParseEntryTests(unittest.TestCase):
             "id": "SHARE_ID:ITEM_ID",
             "name": "GitHub",
             "username": "alice",
+            "email": "alice@example.com",
             "url": "https://github.com/login",
+            "urls": ["https://github.com/login", "https://github.com"],
             "domain": "github.com",
             "vault": "Personal",
+            "match": "GitHub alice alice@example.com https://github.com/login https://github.com Personal",
         })
 
     def test_returns_none_when_ids_missing(self):
@@ -179,17 +182,32 @@ class ParseEntryTests(unittest.TestCase):
         self.assertIsNone(pass_core._parse_entry(self._entry(share_id=None), "v"))
         self.assertIsNone(pass_core._parse_entry({}, "v"))
 
-    def test_falls_back_from_username_to_email(self):
+    def test_falls_back_from_username_to_email_without_duplicating_in_match(self):
         entry = self._entry()
         entry["content"]["content"]["Login"]["username"] = ""
         result = pass_core._parse_entry(entry, "v")
         self.assertEqual(result["username"], "alice@example.com")
+        self.assertEqual(result["email"], "alice@example.com")
+        self.assertEqual(result["match"].count("alice@example.com"), 1)
+
+    def test_keeps_email_and_secondary_urls_in_match(self):
+        entry = self._entry()
+        entry["content"]["content"]["Login"]["urls"] = [
+            "https://primary.example/login",
+            "https://secondary.example/sso",
+        ]
+        result = pass_core._parse_entry(entry, "Work")
+        self.assertEqual(result["email"], "alice@example.com")
+        self.assertEqual(result["urls"], ["https://primary.example/login", "https://secondary.example/sso"])
+        self.assertIn("alice@example.com", result["match"])
+        self.assertIn("https://secondary.example/sso", result["match"])
 
     def test_handles_missing_urls(self):
         entry = self._entry()
         entry["content"]["content"]["Login"]["urls"] = []
         result = pass_core._parse_entry(entry, "v")
         self.assertEqual(result["url"], "")
+        self.assertEqual(result["urls"], [])
         self.assertIsNone(result["domain"])
 
     def test_handles_missing_login_block(self):
@@ -199,9 +217,12 @@ class ParseEntryTests(unittest.TestCase):
             "id": "S:I",
             "name": "T",
             "username": "",
+            "email": "",
             "url": "",
+            "urls": [],
             "domain": None,
             "vault": "v",
+            "match": "T v",
         })
 
 
@@ -268,6 +289,98 @@ class FetchVaultItemsTests(unittest.TestCase):
         with patch.object(pass_core, "_cli_run", return_value=_cp(stdout='{"items": []}')) as m:
             pass_core._fetch_vault_items("Personal")
         m.assert_called_once_with("item", "list", "Personal", "--filter-type", "login", "--output", "json", "--show-secrets")
+
+
+class SearchTests(unittest.TestCase):
+    def _items(self):
+        return {
+            "Personal": [
+                {
+                    "id": "i1",
+                    "share_id": "s1",
+                    "content": {
+                        "title": "GitHub",
+                        "content": {
+                            "Login": {
+                                "username": "alice",
+                                "email": "alice@personal.example",
+                                "urls": ["https://github.com/login", "https://gist.github.com"],
+                            },
+                        },
+                    },
+                },
+            ],
+            "Work": [
+                {
+                    "id": "i2",
+                    "share_id": "s2",
+                    "content": {
+                        "title": "Mail",
+                        "content": {
+                            "Login": {
+                                "username": "",
+                                "email": "alice@work.example",
+                                "urls": [],
+                            },
+                        },
+                    },
+                },
+            ],
+        }
+
+    def _run_search(self, query=""):
+        items_by_vault = self._items()
+        vaults = [{"name": name} for name in items_by_vault]
+        with patch.object(pass_core, "_list_vaults", return_value=vaults),                 patch.object(pass_core, "_fetch_vault_items", side_effect=items_by_vault.get):
+            return pass_core.search(query)
+
+    def test_empty_query_returns_all_entries(self):
+        self.assertEqual([e["name"] for e in self._run_search("")], ["GitHub", "Mail"])
+        self.assertEqual([e["name"] for e in self._run_search("   ")], ["GitHub", "Mail"])
+
+    def test_multi_word_query_matches_across_fields(self):
+        self.assertEqual([e["name"] for e in self._run_search("github personal")], ["GitHub"])
+        self.assertEqual([e["name"] for e in self._run_search("work mail")], ["Mail"])
+        self.assertEqual(self._run_search("github work"), [])
+
+    def test_matches_email_and_secondary_urls(self):
+        self.assertEqual([e["name"] for e in self._run_search("alice@personal.example")], ["GitHub"])
+        self.assertEqual([e["name"] for e in self._run_search("gist.github.com alice")], ["GitHub"])
+
+    def test_returns_none_when_not_logged_in(self):
+        with patch.object(pass_core, "_list_vaults", return_value=None):
+            self.assertIsNone(pass_core.search(""))
+
+
+class FetchMissingIconsTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        patcher = patch.object(pass_core, "ICON_CACHE", self._tmp.name)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_limits_downloads_per_run_and_deduplicates(self):
+        domains = [f"site{i}.example" for i in range(5)] + ["site0.example"]
+        with patch.object(pass_core.subprocess, "Popen") as popen:
+            pass_core.fetch_missing_icons(domains, limit=3)
+        popen.assert_called_once()
+        cmd = popen.call_args.args[0]
+        self.assertEqual(cmd[4:], ["site0.example", "site1.example", "site2.example"])
+
+    def test_skips_cached_icons_before_applying_limit(self):
+        with open(os.path.join(self._tmp.name, "cached.example.png"), "wb") as f:
+            f.write(b"png")
+        domains = ["cached.example", "first.example", "second.example", "third.example"]
+        with patch.object(pass_core.subprocess, "Popen") as popen:
+            pass_core.fetch_missing_icons(domains, limit=2)
+        cmd = popen.call_args.args[0]
+        self.assertEqual(cmd[4:], ["first.example", "second.example"])
+
+    def test_does_not_spawn_when_limit_is_zero(self):
+        with patch.object(pass_core.subprocess, "Popen") as popen:
+            pass_core.fetch_missing_icons(["example.com"], limit=0)
+        popen.assert_not_called()
 
 
 if __name__ == "__main__":
