@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 _CLI_TIMEOUT = 15
+_LOGIN_TIMEOUT = 180
 _CACHE_DIR = os.path.expanduser("~/.cache/proton-pass-alfred")
 ICON_CACHE = os.path.join(_CACHE_DIR, "icons")
 _VAULT_CACHE = os.path.join(_CACHE_DIR, "vaults.json")
@@ -52,11 +53,11 @@ def validate():
         raise RuntimeError("pass-cli not found. Install via: brew install protonpass/tap/pass-cli")
 
 
-def _cli_run(*args):
+def _cli_run(*args, timeout=_CLI_TIMEOUT):
     try:
         return subprocess.run(
             [_CLI] + list(args),
-            capture_output=True, text=True, timeout=_CLI_TIMEOUT, check=False,
+            capture_output=True, text=True, timeout=timeout, check=False,
         )
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(args, returncode=1, stdout="", stderr="timeout")
@@ -70,15 +71,22 @@ def _cli_secret(composite_id, *args):
     return r.stdout.strip() if r.returncode == 0 else None
 
 
-def unlock():
-    return _cli_run("login").returncode == 0
-
-
-def lock():
+def _clear_vault_cache():
     try:
         os.remove(_VAULT_CACHE)
     except OSError:
         pass
+
+
+def unlock():
+    if _cli_run("login", timeout=_LOGIN_TIMEOUT).returncode != 0:
+        return False
+    _clear_vault_cache()
+    return True
+
+
+def lock():
+    _clear_vault_cache()
     _cli_run("logout")
 
 
