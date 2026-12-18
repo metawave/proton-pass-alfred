@@ -1,6 +1,7 @@
 import contextlib
 import importlib
 import io
+import json
 import os
 import plistlib
 import unittest
@@ -10,8 +11,17 @@ import action
 import pass_core
 
 _INFO_PLIST = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "info.plist")
-_GITHUB_ENTRY = {"id": "s:i", "name": "GitHub", "username": "alice",
-                 "url": "https://github.com", "domain": "github.com", "vault": "v"}
+_GITHUB_ENTRY = {
+    "id": "s:i",
+    "name": "GitHub",
+    "username": "alice",
+    "email": "alice@example.com",
+    "url": "https://github.com",
+    "urls": ["https://github.com", "https://gist.github.com"],
+    "domain": "github.com",
+    "vault": "v",
+    "match": "GitHub alice alice@example.com https://github.com https://gist.github.com v",
+}
 
 
 def _import_search():
@@ -95,6 +105,36 @@ class SearchFaviconTests(unittest.TestCase):
         self._search({"load_favicons": "0"}).assert_not_called()
 
 
+
+
+class SearchOutputTests(unittest.TestCase):
+    def _run_search(self, entries):
+        search = _import_search()
+        buf = io.StringIO()
+        with patch.dict(os.environ, {}, clear=True),                 patch.object(search, "search", return_value=entries) as mock_search,                 patch.object(search, "icon_path", return_value=None),                 patch.object(search, "fetch_missing_icons") as mock_fetch,                 patch("sys.argv", ["search.py", ""]),                 contextlib.redirect_stdout(buf):
+            search.run()
+        return json.loads(buf.getvalue())["items"], mock_search, mock_fetch
+
+    def test_outputs_all_entries_with_match_and_logout_item(self):
+        items, mock_search, mock_fetch = self._run_search([_GITHUB_ENTRY])
+        mock_search.assert_called_once_with("")
+        mock_fetch.assert_called_once_with(["github.com"])
+        self.assertEqual([i["uid"] for i in items], ["s:i", "lock"])
+        self.assertEqual(items[0]["match"], _GITHUB_ENTRY["match"])
+        self.assertEqual(items[1]["title"], "Log out")
+        self.assertEqual(items[1]["match"], "log out logout lock")
+
+    def test_outputs_only_login_item_when_not_logged_in(self):
+        items, _, mock_fetch = self._run_search(None)
+        self.assertEqual([i["uid"] for i in items], ["unlock"])
+        mock_fetch.assert_not_called()
+
+    def test_outputs_logout_item_when_vault_is_empty(self):
+        items, _, _ = self._run_search([])
+        self.assertEqual([i["uid"] for i in items], ["lock"])
+        self.assertEqual(items[0]["match"], "log out logout lock")
+
+
 class InfoPlistTests(unittest.TestCase):
     def setUp(self):
         with open(_INFO_PLIST, "rb") as f:
@@ -113,3 +153,12 @@ class InfoPlistTests(unittest.TestCase):
         script_filter = next(o for o in self.plist["objects"]
                              if o["type"] == "alfred.workflow.input.scriptfilter")
         self.assertEqual(script_filter["config"]["keyword"], "{var:keyword}")
+
+    def test_script_filter_enables_alfred_filtering_with_word_matching(self):
+        script_filter = next(o for o in self.plist["objects"]
+                             if o["type"] == "alfred.workflow.input.scriptfilter")
+        cfg = script_filter["config"]
+        self.assertIs(cfg["alfredfiltersresults"], True)
+        self.assertEqual(cfg["alfredfiltersresultsmatchmode"], 1)
+        self.assertEqual(cfg["argumenttype"], 1)
+        self.assertIs(cfg["queuedelayimmediatelyinitially"], True)

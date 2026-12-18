@@ -18,6 +18,7 @@ _SAFE_DOMAIN = re.compile(r'^[a-zA-Z0-9]([a-zA-Z0-9\-.]{0,251}[a-zA-Z0-9])?$')
 _WORKFLOW_DIR = os.path.dirname(os.path.abspath(__file__))
 _NOTIFIER = shutil.which("terminal-notifier")
 DEFAULT_CLIPBOARD_TIMEOUT = 30
+MAX_ICON_DOWNLOADS = 20
 
 
 def clipboard_timeout():
@@ -119,6 +120,16 @@ def _extract_domain(uris):
     return None
 
 
+def _build_match(*parts):
+    seen = set()
+    tokens = []
+    for part in parts:
+        if part and part not in seen:
+            seen.add(part)
+            tokens.append(part)
+    return " ".join(tokens)
+
+
 def _parse_entry(entry, vault_name):
     content = entry.get("content", {})
     login = content.get("content", {}).get("Login", {})
@@ -126,15 +137,26 @@ def _parse_entry(entry, vault_name):
     share_id = entry.get("share_id")
     if not item_id or not share_id:
         return None
-    urls = login.get("urls") or []
+    title = content.get("title") or ""
+    email = login.get("email") or ""
+    username = login.get("username") or email
+    urls = [u for u in (login.get("urls") or []) if u]
     return {
         "id": f"{share_id}:{item_id}",
-        "name": content.get("title") or "",
-        "username": login.get("username") or login.get("email") or "",
+        "name": title,
+        "username": username,
+        "email": email,
         "url": urls[0] if urls else "",
+        "urls": urls,
         "domain": _extract_domain(urls),
         "vault": vault_name,
+        "match": _build_match(title, username, email, *urls, vault_name),
     }
+
+
+def _matches_query(entry, terms):
+    haystack = entry["match"].lower()
+    return all(term in haystack for term in terms)
 
 
 def _fetch_vault_items(vault_name):
@@ -147,14 +169,14 @@ def _fetch_vault_items(vault_name):
         return []
 
 
-def search(query):
+def search(query=""):
     vaults = _list_vaults()
-    if not vaults:
+    if vaults is None:
         return None
     vault_names = [v["name"] for v in vaults if v.get("name")]
     if not vault_names:
         return []
-    q = query.lower()
+    terms = query.lower().split()
     results = []
     with ThreadPoolExecutor(max_workers=min(len(vault_names), 8)) as pool:
         for vault_name, raw_items in zip(vault_names, pool.map(_fetch_vault_items, vault_names)):
@@ -162,7 +184,7 @@ def search(query):
                 parsed = _parse_entry(entry, vault_name)
                 if not parsed:
                     continue
-                if q and not any(q in parsed[k].lower() for k in ("name", "username", "url", "vault")):
+                if terms and not _matches_query(parsed, terms):
                     continue
                 results.append(parsed)
     return results
@@ -203,11 +225,11 @@ def icon_path(domain):
     return p if os.path.isfile(p) else None
 
 
-def fetch_missing_icons(domains):
+def fetch_missing_icons(domains, limit=MAX_ICON_DOWNLOADS):
     missing = [
-        d for d in set(domains)
+        d for d in dict.fromkeys(domains)
         if d and not os.path.isfile(os.path.join(ICON_CACHE, f"{d}.png"))
-    ]
+    ][:max(limit, 0)]
     if not missing:
         return
     os.makedirs(ICON_CACHE, exist_ok=True)
