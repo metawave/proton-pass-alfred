@@ -61,13 +61,38 @@ class GetTotpTests(unittest.TestCase):
 
 
 class GetPasswordTests(unittest.TestCase):
-    def test_returns_stripped_stdout(self):
+    def test_removes_trailing_newline(self):
         with patch.object(pass_core, "_cli_run", return_value=_cp(stdout="hunter2\n")) as m:
             self.assertEqual(pass_core.get_password("SHARE:ITEM"), "hunter2")
         m.assert_called_once_with(
             "item", "view", "--field", "password",
             "--share-id=SHARE", "--item-id=ITEM",
         )
+
+    def test_removes_trailing_crlf(self):
+        with patch.object(pass_core, "_cli_run", return_value=_cp(stdout="hunter2\r\n")):
+            self.assertEqual(pass_core.get_password("SHARE:ITEM"), "hunter2")
+
+    def test_preserves_leading_and_trailing_spaces(self):
+        for stdout, expected in (
+            ("  spaced pw  \n", "  spaced pw  "),
+            ("\tsp\t\n", "\tsp\t"),
+            ("pw\n\n", "pw\n"),
+            ("pw", "pw"),
+        ):
+            with (
+                self.subTest(stdout=stdout),
+                patch.object(pass_core, "_cli_run", return_value=_cp(stdout=stdout)),
+            ):
+                self.assertEqual(pass_core.get_password("SHARE:ITEM"), expected)
+
+    def test_returns_empty_string_for_empty_password(self):
+        for stdout in ("", "\n"):
+            with (
+                self.subTest(stdout=stdout),
+                patch.object(pass_core, "_cli_run", return_value=_cp(stdout=stdout)),
+            ):
+                self.assertEqual(pass_core.get_password("SHARE:ITEM"), "")
 
     def test_uses_equals_form_for_ids_with_leading_dash(self):
         with patch.object(pass_core, "_cli_run", return_value=_cp(stdout="pw")) as m:
