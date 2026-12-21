@@ -143,7 +143,8 @@ def _parse_entry(entry, vault_name):
     login = content.get("content", {}).get("Login", {})
     item_id = entry.get("id")
     share_id = entry.get("share_id")
-    if not item_id or not share_id:
+    state = entry.get("state")
+    if not item_id or not share_id or (state and state != "Active"):
         return None
     title = content.get("title") or ""
     email = login.get("email") or ""
@@ -173,7 +174,11 @@ def _fetch_vault_items(vault):
     share_id, vault_name = vault
     # Vault names are not unique, so address the vault by share_id when it is known.
     selector = f"--share-id={share_id}" if share_id else vault_name
-    r = _cli_run("item", "list", selector, "--filter-type", "login", "--output", "json", "--show-secrets")
+    r = _cli_run(
+        "item", "list", selector,
+        "--filter-type", "login", "--filter-state", "active",
+        "--output", "json", "--show-secrets",
+    )
     if r.returncode != 0:
         return []
     try:
