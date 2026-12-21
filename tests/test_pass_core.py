@@ -61,13 +61,38 @@ class GetTotpTests(unittest.TestCase):
 
 
 class GetPasswordTests(unittest.TestCase):
-    def test_returns_stripped_stdout(self):
+    def test_removes_trailing_newline(self):
         with patch.object(pass_core, "_cli_run", return_value=_cp(stdout="hunter2\n")) as m:
             self.assertEqual(pass_core.get_password("SHARE:ITEM"), "hunter2")
         m.assert_called_once_with(
             "item", "view", "--field", "password",
             "--share-id=SHARE", "--item-id=ITEM",
         )
+
+    def test_removes_trailing_crlf(self):
+        with patch.object(pass_core, "_cli_run", return_value=_cp(stdout="hunter2\r\n")):
+            self.assertEqual(pass_core.get_password("SHARE:ITEM"), "hunter2")
+
+    def test_preserves_leading_and_trailing_spaces(self):
+        for stdout, expected in (
+            ("  spaced pw  \n", "  spaced pw  "),
+            ("\tsp\t\n", "\tsp\t"),
+            ("pw\n\n", "pw\n"),
+            ("pw", "pw"),
+        ):
+            with (
+                self.subTest(stdout=stdout),
+                patch.object(pass_core, "_cli_run", return_value=_cp(stdout=stdout)),
+            ):
+                self.assertEqual(pass_core.get_password("SHARE:ITEM"), expected)
+
+    def test_returns_empty_string_for_empty_password(self):
+        for stdout in ("", "\n"):
+            with (
+                self.subTest(stdout=stdout),
+                patch.object(pass_core, "_cli_run", return_value=_cp(stdout=stdout)),
+            ):
+                self.assertEqual(pass_core.get_password("SHARE:ITEM"), "")
 
     def test_uses_equals_form_for_ids_with_leading_dash(self):
         with patch.object(pass_core, "_cli_run", return_value=_cp(stdout="pw")) as m:
@@ -225,6 +250,31 @@ class ParseEntryTests(unittest.TestCase):
             "match": "T v",
         })
 
+    def test_discards_secret_fields(self):
+        entry = self._entry()
+        entry["content"]["note"] = "super-secret-note"
+        entry["content"]["content"]["Login"]["password"] = "super-secret-password"
+        entry["content"]["content"]["Login"]["totp_uri"] = "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP"
+        entry["content"]["content"]["Login"]["passkeys"] = [{"key_id": "passkey-secret"}]
+        entry["content"]["extra_fields"] = [
+            {"name": "Backup 2FA", "content": {"Totp": "otpauth://totp/GitHub:backup?secret=GEZDGNBVGY3TQOJQ"}},
+            {"name": "Recovery", "content": {"Hidden": "recovery-code-xyz"}},
+        ]
+        result = pass_core._parse_entry(entry, "Personal")
+        self.assertNotIn("password", result)
+        self.assertNotIn("totp_uri", result)
+        serialized = json.dumps(result)
+        for secret in (
+            "super-secret-password",
+            "super-secret-note",
+            "otpauth://",
+            "JBSWY3DPEHPK3PXP",
+            "GEZDGNBVGY3TQOJQ",
+            "passkey-secret",
+            "recovery-code-xyz",
+        ):
+            self.assertNotIn(secret, serialized)
+
 
 class ListVaultsTests(unittest.TestCase):
     def setUp(self):
@@ -268,35 +318,92 @@ class ListVaultsTests(unittest.TestCase):
 
 
 class FetchVaultItemsTests(unittest.TestCase):
-    def test_unwraps_items_key_from_json(self):
-        items = [{"id": "i1"}, {"id": "i2"}]
-        with patch.object(pass_core, "_cli_run", return_value=_cp(stdout='{"items": [{"id": "i1"}, {"id": "i2"}]}')):
-            self.assertEqual(pass_core._fetch_vault_items("Personal"), items)
+    def test_parses_items_and_discards_secrets(self):
+        payload = {
+            "items": [
+                {
+                    "id": "i1",
+                    "share_id": "s1",
+                    "content": {
+                        "title": "GitHub",
+                        "note": "private-note",
+                        "content": {
+                            "Login": {
+                                "username": "alice",
+                                "email": "alice@example.com",
+                                "password": "hunter2-secret-password",
+                                "totp_uri": "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP",
+                                "urls": ["https://github.com/login"],
+                            },
+                        },
+                        "extra_fields": [
+                            {"name": "2FA", "content": {"Totp": "otpauth://totp/GitHub:2?secret=GEZDGNBVGY3TQOJQ"}},
+                        ],
+                    },
+                },
+            ],
+        }
+        with patch.object(pass_core, "_cli_run", return_value=_cp(stdout=json.dumps(payload))):
+            items = pass_core._fetch_vault_items((None, "Personal"))
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["id"], "s1:i1")
+        self.assertEqual(items[0]["name"], "GitHub")
+        self.assertEqual(items[0]["username"], "alice")
+        self.assertEqual(items[0]["vault"], "Personal")
+        self.assertNotIn("password", items[0])
+        self.assertNotIn("totp_uri", items[0])
+        serialized = json.dumps(items)
+        for secret in ("hunter2-secret-password", "otpauth://", "JBSWY3DPEHPK3PXP", "GEZDGNBVGY3TQOJQ", "private-note"):
+            self.assertNotIn(secret, serialized)
+
+    def test_skips_items_without_ids(self):
+        payload = {"items": [{"id": "i1"}, {"share_id": "s1"}]}
+        with patch.object(pass_core, "_cli_run", return_value=_cp(stdout=json.dumps(payload))):
+            self.assertEqual(pass_core._fetch_vault_items((None, "Personal")), [])
 
     def test_returns_empty_list_for_empty_vault(self):
         with patch.object(pass_core, "_cli_run", return_value=_cp(stdout='{"items": []}')):
-            self.assertEqual(pass_core._fetch_vault_items("Personal"), [])
+            self.assertEqual(pass_core._fetch_vault_items((None, "Personal")), [])
 
     def test_returns_empty_list_when_items_key_missing(self):
         with patch.object(pass_core, "_cli_run", return_value=_cp(stdout='{"other": []}')):
-            self.assertEqual(pass_core._fetch_vault_items("Personal"), [])
+            self.assertEqual(pass_core._fetch_vault_items((None, "Personal")), [])
 
     def test_returns_none_on_cli_failure(self):
         with patch.object(pass_core, "_cli_run", return_value=_cp(returncode=1, stderr="boom")):
-            self.assertIsNone(pass_core._fetch_vault_items("Personal"))
+            self.assertIsNone(pass_core._fetch_vault_items((None, "Personal")))
 
     def test_returns_none_on_malformed_json(self):
         with patch.object(pass_core, "_cli_run", return_value=_cp(stdout="not json")):
-            self.assertIsNone(pass_core._fetch_vault_items("Personal"))
+            self.assertIsNone(pass_core._fetch_vault_items((None, "Personal")))
 
     def test_returns_none_on_unexpected_json_shape(self):
         for payload in ("null", "[]", '{"items": null}'):
             with patch.object(pass_core, "_cli_run", return_value=_cp(stdout=payload)):
-                self.assertIsNone(pass_core._fetch_vault_items("Personal"))
+                self.assertIsNone(pass_core._fetch_vault_items((None, "Personal")))
+
+    def test_addresses_vault_by_share_id(self):
+        with patch.object(pass_core, "_cli_run", return_value=_cp(stdout='{"items": []}')) as m:
+            pass_core._fetch_vault_items(("-SHARE", "Personal"))
+        m.assert_called_once_with(
+            "item", "list", "--share-id=-SHARE", "--filter-type", "login", "--output", "json", "--show-secrets",
+        )
+
+    def test_falls_back_to_vault_name_without_share_id(self):
+        with patch.object(pass_core, "_cli_run", return_value=_cp(stdout='{"items": []}')) as m:
+            pass_core._fetch_vault_items((None, "Personal"))
+        self.assertEqual(m.call_args.args[2], "Personal")
+
+    def test_uses_vault_name_for_display(self):
+        payload = {"items": [{"id": "i1", "share_id": "s1", "content": {"title": "GitHub"}}]}
+        with patch.object(pass_core, "_cli_run", return_value=_cp(stdout=json.dumps(payload))):
+            items = pass_core._fetch_vault_items(("s1", "Personal"))
+        self.assertEqual(items[0]["vault"], "Personal")
+        self.assertTrue(items[0]["match"].endswith("Personal"))
 
     def test_filters_to_login_type(self):
         with patch.object(pass_core, "_cli_run", return_value=_cp(stdout='{"items": []}')) as m:
-            pass_core._fetch_vault_items("Personal")
+            pass_core._fetch_vault_items((None, "Personal"))
         m.assert_called_once_with("item", "list", "Personal", "--filter-type", "login", "--output", "json", "--show-secrets")
 
 
@@ -313,6 +420,8 @@ class SearchTests(unittest.TestCase):
                             "Login": {
                                 "username": "alice",
                                 "email": "alice@personal.example",
+                                "password": "secret-github-password",
+                                "totp_uri": "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP",
                                 "urls": ["https://github.com/login", "https://gist.github.com"],
                             },
                         },
@@ -329,6 +438,8 @@ class SearchTests(unittest.TestCase):
                             "Login": {
                                 "username": "",
                                 "email": "alice@work.example",
+                                "password": "secret-mail-password",
+                                "totp_uri": "",
                                 "urls": [],
                             },
                         },
@@ -340,8 +451,26 @@ class SearchTests(unittest.TestCase):
     def _run_search(self, query=""):
         items_by_vault = self._items()
         vaults = [{"name": name} for name in items_by_vault]
-        with patch.object(pass_core, "_list_vaults", return_value=vaults),                 patch.object(pass_core, "_fetch_vault_items", side_effect=items_by_vault.get):
+
+        def fake_cli(*args):
+            return _cp(stdout=json.dumps({"items": items_by_vault[args[2]]}))
+
+        with (
+            patch.object(pass_core, "_list_vaults", return_value=vaults),
+            patch.object(pass_core, "_cli_run", side_effect=fake_cli),
+        ):
             return pass_core.search(query)
+
+    def test_does_not_match_or_expose_secrets(self):
+        self.assertEqual(self._run_search("secret-github-password"), [])
+        self.assertEqual(self._run_search("JBSWY3DPEHPK3PXP"), [])
+        results = self._run_search("")
+        serialized = json.dumps(results)
+        for secret in ("secret-github-password", "secret-mail-password", "otpauth://", "JBSWY3DPEHPK3PXP"):
+            self.assertNotIn(secret, serialized)
+        for entry in results:
+            self.assertNotIn("password", entry)
+            self.assertNotIn("totp_uri", entry)
 
     def test_empty_query_returns_all_entries(self):
         self.assertEqual([e["name"] for e in self._run_search("")], ["GitHub", "Mail"])
@@ -355,6 +484,46 @@ class SearchTests(unittest.TestCase):
     def test_matches_email_and_secondary_urls(self):
         self.assertEqual([e["name"] for e in self._run_search("alice@personal.example")], ["GitHub"])
         self.assertEqual([e["name"] for e in self._run_search("gist.github.com alice")], ["GitHub"])
+
+    def test_queries_vaults_with_the_same_name_by_share_id(self):
+        vaults = [
+            {"name": "Personal", "share_id": "share-own"},
+            {"name": "Personal", "share_id": "share-family"},
+        ]
+        items_by_share = {
+            "--share-id=share-own": [{"id": "i1", "share_id": "share-own", "content": {"title": "Own login"}}],
+            "--share-id=share-family": [{"id": "i2", "share_id": "share-family", "content": {"title": "Family login"}}],
+        }
+        calls = []
+
+        def fake_cli(*args):
+            calls.append(args)
+            return _cp(stdout=json.dumps({"items": items_by_share.get(args[2], [])}))
+
+        with (
+            patch.object(pass_core, "_list_vaults", return_value=vaults),
+            patch.object(pass_core, "_cli_run", side_effect=fake_cli),
+        ):
+            results = pass_core.search("")
+        self.assertCountEqual([c[2] for c in calls], ["--share-id=share-own", "--share-id=share-family"])
+        self.assertCountEqual(
+            [(e["name"], e["vault"]) for e in results],
+            [("Own login", "Personal"), ("Family login", "Personal")],
+        )
+
+    def test_falls_back_to_vault_name_for_cached_vaults_without_share_id(self):
+        calls = []
+
+        def fake_cli(*args):
+            calls.append(args)
+            return _cp(stdout='{"items": []}')
+
+        with (
+            patch.object(pass_core, "_list_vaults", return_value=[{"name": "Personal"}]),
+            patch.object(pass_core, "_cli_run", side_effect=fake_cli),
+        ):
+            self.assertEqual(pass_core.search(""), [])
+        self.assertEqual([c[2] for c in calls], ["Personal"])
 
     def test_returns_none_when_not_logged_in(self):
         with patch.object(pass_core, "_list_vaults", return_value=None):
@@ -392,16 +561,17 @@ class SearchTests(unittest.TestCase):
 
     def test_returns_partial_results_and_keeps_cache_when_one_vault_fails(self):
         cache_path = self._with_cached_vaults([{"id": "v1", "name": "Personal"}, {"id": "v2", "name": "Work"}])
-        items_by_vault = {"Personal": self._items()["Personal"], "Work": None}
-        with patch.object(pass_core, "_fetch_vault_items", side_effect=items_by_vault.get):
+        personal = [pass_core._parse_entry(item, "Personal") for item in self._items()["Personal"]]
+        entries_by_vault = {"Personal": personal, "Work": None}
+        with patch.object(pass_core, "_fetch_vault_items", side_effect=lambda vault: entries_by_vault[vault[1]]):
             result = pass_core.search("")
         self.assertEqual([e["name"] for e in result], ["GitHub"])
         self.assertTrue(os.path.exists(cache_path))
 
     def test_returns_empty_list_when_one_vault_is_empty_and_another_fails(self):
         cache_path = self._with_cached_vaults([{"id": "v1", "name": "Personal"}, {"id": "v2", "name": "Work"}])
-        items_by_vault = {"Personal": [], "Work": None}
-        with patch.object(pass_core, "_fetch_vault_items", side_effect=items_by_vault.get):
+        entries_by_vault = {"Personal": [], "Work": None}
+        with patch.object(pass_core, "_fetch_vault_items", side_effect=lambda vault: entries_by_vault[vault[1]]):
             result = pass_core.search("")
         self.assertEqual(result, [])
         self.assertTrue(os.path.exists(cache_path))
@@ -436,6 +606,65 @@ class FetchMissingIconsTests(unittest.TestCase):
         with patch.object(pass_core.subprocess, "Popen") as popen:
             pass_core.fetch_missing_icons(["example.com"], limit=0)
         popen.assert_not_called()
+
+
+class CliRunTests(unittest.TestCase):
+    def test_uses_default_cli_timeout(self):
+        with (
+            patch.object(pass_core, "_CLI", "/usr/bin/pass-cli"),
+            patch.object(pass_core.subprocess, "run", return_value=_cp()) as m,
+        ):
+            pass_core._cli_run("vault", "list")
+        self.assertEqual(m.call_args.kwargs["timeout"], pass_core._CLI_TIMEOUT)
+
+    def test_forwards_custom_timeout(self):
+        with (
+            patch.object(pass_core, "_CLI", "/usr/bin/pass-cli"),
+            patch.object(pass_core.subprocess, "run", return_value=_cp()) as m,
+        ):
+            pass_core._cli_run("login", timeout=180)
+        self.assertEqual(m.call_args.kwargs["timeout"], 180)
+
+    def test_returns_timeout_error_result_on_timeout_expired(self):
+        err = subprocess.TimeoutExpired(cmd=["pass-cli", "login"], timeout=180)
+        with (
+            patch.object(pass_core, "_CLI", "/usr/bin/pass-cli"),
+            patch.object(pass_core.subprocess, "run", side_effect=err),
+        ):
+            result = pass_core._cli_run("login", timeout=180)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr, "timeout")
+
+
+class UnlockTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self._cache_path = os.path.join(self._tmp.name, "vaults.json")
+        patcher = patch.object(pass_core, "_VAULT_CACHE", self._cache_path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_uses_login_timeout_and_clears_existing_vault_cache(self):
+        with open(self._cache_path, "w") as f:
+            json.dump([{"name": "Stale"}], f)
+        with patch.object(pass_core, "_cli_run", return_value=_cp(returncode=0)) as m:
+            self.assertTrue(pass_core.unlock())
+        m.assert_called_once_with("login", timeout=pass_core._LOGIN_TIMEOUT)
+        self.assertFalse(os.path.exists(self._cache_path))
+
+    def test_succeeds_when_vault_cache_does_not_exist(self):
+        with patch.object(pass_core, "_cli_run", return_value=_cp(returncode=0)):
+            self.assertTrue(pass_core.unlock())
+        self.assertFalse(os.path.exists(self._cache_path))
+
+    def test_keeps_vault_cache_when_login_fails(self):
+        with open(self._cache_path, "w") as f:
+            json.dump([{"name": "Existing"}], f)
+        with patch.object(pass_core, "_cli_run", return_value=_cp(returncode=1, stderr="failed")) as m:
+            self.assertFalse(pass_core.unlock())
+        m.assert_called_once_with("login", timeout=pass_core._LOGIN_TIMEOUT)
+        self.assertTrue(os.path.exists(self._cache_path))
 
 
 if __name__ == "__main__":

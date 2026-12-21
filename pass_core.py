@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 _CLI_TIMEOUT = 15
+_LOGIN_TIMEOUT = 180
 _CACHE_DIR = os.path.expanduser("~/.cache/proton-pass-alfred")
 ICON_CACHE = os.path.join(_CACHE_DIR, "icons")
 _VAULT_CACHE = os.path.join(_CACHE_DIR, "vaults.json")
@@ -52,11 +53,11 @@ def validate():
         raise RuntimeError("pass-cli not found. Install via: brew install protonpass/tap/pass-cli")
 
 
-def _cli_run(*args):
+def _cli_run(*args, timeout=_CLI_TIMEOUT):
     try:
         return subprocess.run(
             [_CLI] + list(args),
-            capture_output=True, text=True, timeout=_CLI_TIMEOUT, check=False,
+            capture_output=True, text=True, timeout=timeout, check=False,
         )
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(args, returncode=1, stdout="", stderr="timeout")
@@ -67,11 +68,7 @@ def _cli_secret(composite_id, *args):
     if not share_id or not item_id:
         return None
     r = _cli_run(*args, f"--share-id={share_id}", f"--item-id={item_id}")
-    return r.stdout.strip() if r.returncode == 0 else None
-
-
-def unlock():
-    return _cli_run("login").returncode == 0
+    return r.stdout.removesuffix("\r\n").removesuffix("\n") if r.returncode == 0 else None
 
 
 def _clear_vault_cache():
@@ -79,6 +76,13 @@ def _clear_vault_cache():
         os.remove(_VAULT_CACHE)
     except OSError:
         pass
+
+
+def unlock():
+    if _cli_run("login", timeout=_LOGIN_TIMEOUT).returncode != 0:
+        return False
+    _clear_vault_cache()
+    return True
 
 
 def lock():
@@ -163,8 +167,13 @@ def _matches_query(entry, terms):
     return all(term in haystack for term in terms)
 
 
-def _fetch_vault_items(vault_name):
-    r = _cli_run("item", "list", vault_name, "--filter-type", "login", "--output", "json", "--show-secrets")
+def _fetch_vault_items(vault):
+    # pass-cli omits username, email, and urls without --show-secrets;
+    # parse immediately so password, totp_uri, and other secrets are discarded right away.
+    share_id, vault_name = vault
+    # Vault names are not unique, so address the vault by share_id when it is known.
+    selector = f"--share-id={share_id}" if share_id else vault_name
+    r = _cli_run("item", "list", selector, "--filter-type", "login", "--output", "json", "--show-secrets")
     if r.returncode != 0:
         return None
     try:
@@ -173,32 +182,36 @@ def _fetch_vault_items(vault_name):
         return None
     if not isinstance(data, dict):
         return None
-    items = data.get("items", [])
-    return items if isinstance(items, list) else None
+    raw_items = data.get("items", [])
+    if not isinstance(raw_items, list):
+        return None
+    entries = []
+    for item in raw_items:
+        parsed = _parse_entry(item, vault_name)
+        if parsed:
+            entries.append(parsed)
+    return entries
 
 
 def search(query=""):
     vaults = _list_vaults()
     if vaults is None:
         return None
-    vault_names = [v["name"] for v in vaults if v.get("name")]
-    if not vault_names:
+    vault_refs = [(v.get("share_id"), v["name"]) for v in vaults if v.get("name")]
+    if not vault_refs:
         return []
     terms = query.lower().split()
     results = []
     any_succeeded = False
-    with ThreadPoolExecutor(max_workers=min(len(vault_names), 8)) as pool:
-        for vault_name, raw_items in zip(vault_names, pool.map(_fetch_vault_items, vault_names)):
-            if raw_items is None:
+    with ThreadPoolExecutor(max_workers=min(len(vault_refs), 8)) as pool:
+        for entries in pool.map(_fetch_vault_items, vault_refs):
+            if entries is None:
                 continue
             any_succeeded = True
-            for entry in raw_items:
-                parsed = _parse_entry(entry, vault_name)
-                if not parsed:
+            for entry in entries:
+                if terms and not _matches_query(entry, terms):
                     continue
-                if terms and not _matches_query(parsed, terms):
-                    continue
-                results.append(parsed)
+                results.append(entry)
     if not any_succeeded:
         _clear_vault_cache()
         return None

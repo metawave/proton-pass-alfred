@@ -1,3 +1,6 @@
+import contextlib
+import importlib
+import io
 import json
 import os
 import subprocess
@@ -70,9 +73,31 @@ class PassCliOutputContractTests(unittest.TestCase):
         self.assertEqual(mail["url"], "")
         self.assertIsNone(mail["domain"])
 
-    def test_search_never_exposes_passwords(self):
-        for result in pass_core.search(""):
-            self.assertNotIn("dummy-password", json.dumps(result))
+    def test_search_never_exposes_secrets(self):
+        results = pass_core.search("")
+        self.assertTrue(results)
+        for result in results:
+            self.assertNotIn("password", result)
+            self.assertNotIn("totp_uri", result)
+        serialized = json.dumps(results)
+        for secret in ("dummy-password", "otpauth://", "JBSWY3DPEHPK3PXP", "GEZDGNBVGY3TQOJQ"):
+            self.assertNotIn(secret, serialized)
+
+    def test_alfred_items_never_expose_secrets(self):
+        with patch.object(pass_core, "_CLI", "/usr/bin/pass-cli"):
+            search_mod = importlib.import_module("search")
+        buf = io.StringIO()
+        with (
+            patch.dict(os.environ, {"load_favicons": "0"}, clear=True),
+            patch.object(search_mod, "icon_path", return_value=None),
+            contextlib.redirect_stdout(buf),
+        ):
+            search_mod.run()
+        output = buf.getvalue()
+        items = json.loads(output)["items"]
+        self.assertEqual([i["title"] for i in items], ["GitHub", "Mail", "Example TOTP", "Two TOTPs", "Log out"])
+        for secret in ("dummy-password", "otpauth://", "JBSWY3DPEHPK3PXP", "GEZDGNBVGY3TQOJQ"):
+            self.assertNotIn(secret, output)
 
     def test_get_totp_returns_the_code_not_the_uri(self):
         expected = json.loads(_fixture("item_totp.json"))["totp"]
@@ -83,7 +108,7 @@ class PassCliOutputContractTests(unittest.TestCase):
             expected = json.loads(_fixture("item_totp_multiple.json"))["totp"]
             self.assertEqual(pass_core.get_totp("SHARE:ITEM"), expected)
 
-    def test_get_password_strips_trailing_newline(self):
+    def test_get_password_removes_trailing_newline(self):
         self.assertEqual(pass_core.get_password("SHARE:ITEM"), "dummy-password-1")
 
     def test_search_covers_every_vault_of_the_account(self):
