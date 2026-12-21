@@ -16,7 +16,7 @@ _COMPOSITE_ID = "SHARE_ID:ITEM_ID"
 def _record_cli_calls_of_workflow():
     calls = []
 
-    def record(*args):
+    def record(*args, **_kwargs):
         calls.append(args)
         return subprocess.CompletedProcess(args, returncode=0, stdout="{}", stderr="")
 
