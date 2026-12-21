@@ -225,6 +225,31 @@ class ParseEntryTests(unittest.TestCase):
             "match": "T v",
         })
 
+    def test_discards_secret_fields(self):
+        entry = self._entry()
+        entry["content"]["note"] = "super-secret-note"
+        entry["content"]["content"]["Login"]["password"] = "super-secret-password"
+        entry["content"]["content"]["Login"]["totp_uri"] = "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP"
+        entry["content"]["content"]["Login"]["passkeys"] = [{"key_id": "passkey-secret"}]
+        entry["content"]["extra_fields"] = [
+            {"name": "Backup 2FA", "content": {"Totp": "otpauth://totp/GitHub:backup?secret=GEZDGNBVGY3TQOJQ"}},
+            {"name": "Recovery", "content": {"Hidden": "recovery-code-xyz"}},
+        ]
+        result = pass_core._parse_entry(entry, "Personal")
+        self.assertNotIn("password", result)
+        self.assertNotIn("totp_uri", result)
+        serialized = json.dumps(result)
+        for secret in (
+            "super-secret-password",
+            "super-secret-note",
+            "otpauth://",
+            "JBSWY3DPEHPK3PXP",
+            "GEZDGNBVGY3TQOJQ",
+            "passkey-secret",
+            "recovery-code-xyz",
+        ):
+            self.assertNotIn(secret, serialized)
+
 
 class ListVaultsTests(unittest.TestCase):
     def setUp(self):
@@ -268,10 +293,48 @@ class ListVaultsTests(unittest.TestCase):
 
 
 class FetchVaultItemsTests(unittest.TestCase):
-    def test_unwraps_items_key_from_json(self):
-        items = [{"id": "i1"}, {"id": "i2"}]
-        with patch.object(pass_core, "_cli_run", return_value=_cp(stdout='{"items": [{"id": "i1"}, {"id": "i2"}]}')):
-            self.assertEqual(pass_core._fetch_vault_items("Personal"), items)
+    def test_parses_items_and_discards_secrets(self):
+        payload = {
+            "items": [
+                {
+                    "id": "i1",
+                    "share_id": "s1",
+                    "content": {
+                        "title": "GitHub",
+                        "note": "private-note",
+                        "content": {
+                            "Login": {
+                                "username": "alice",
+                                "email": "alice@example.com",
+                                "password": "hunter2-secret-password",
+                                "totp_uri": "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP",
+                                "urls": ["https://github.com/login"],
+                            },
+                        },
+                        "extra_fields": [
+                            {"name": "2FA", "content": {"Totp": "otpauth://totp/GitHub:2?secret=GEZDGNBVGY3TQOJQ"}},
+                        ],
+                    },
+                },
+            ],
+        }
+        with patch.object(pass_core, "_cli_run", return_value=_cp(stdout=json.dumps(payload))):
+            items = pass_core._fetch_vault_items("Personal")
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["id"], "s1:i1")
+        self.assertEqual(items[0]["name"], "GitHub")
+        self.assertEqual(items[0]["username"], "alice")
+        self.assertEqual(items[0]["vault"], "Personal")
+        self.assertNotIn("password", items[0])
+        self.assertNotIn("totp_uri", items[0])
+        serialized = json.dumps(items)
+        for secret in ("hunter2-secret-password", "otpauth://", "JBSWY3DPEHPK3PXP", "GEZDGNBVGY3TQOJQ", "private-note"):
+            self.assertNotIn(secret, serialized)
+
+    def test_skips_items_without_ids(self):
+        payload = {"items": [{"id": "i1"}, {"share_id": "s1"}]}
+        with patch.object(pass_core, "_cli_run", return_value=_cp(stdout=json.dumps(payload))):
+            self.assertEqual(pass_core._fetch_vault_items("Personal"), [])
 
     def test_returns_empty_list_when_items_key_missing(self):
         with patch.object(pass_core, "_cli_run", return_value=_cp(stdout='{"other": []}')):
@@ -304,6 +367,8 @@ class SearchTests(unittest.TestCase):
                             "Login": {
                                 "username": "alice",
                                 "email": "alice@personal.example",
+                                "password": "secret-github-password",
+                                "totp_uri": "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP",
                                 "urls": ["https://github.com/login", "https://gist.github.com"],
                             },
                         },
@@ -320,6 +385,8 @@ class SearchTests(unittest.TestCase):
                             "Login": {
                                 "username": "",
                                 "email": "alice@work.example",
+                                "password": "secret-mail-password",
+                                "totp_uri": "",
                                 "urls": [],
                             },
                         },
@@ -331,8 +398,26 @@ class SearchTests(unittest.TestCase):
     def _run_search(self, query=""):
         items_by_vault = self._items()
         vaults = [{"name": name} for name in items_by_vault]
-        with patch.object(pass_core, "_list_vaults", return_value=vaults),                 patch.object(pass_core, "_fetch_vault_items", side_effect=items_by_vault.get):
+
+        def fake_cli(*args):
+            return _cp(stdout=json.dumps({"items": items_by_vault[args[2]]}))
+
+        with (
+            patch.object(pass_core, "_list_vaults", return_value=vaults),
+            patch.object(pass_core, "_cli_run", side_effect=fake_cli),
+        ):
             return pass_core.search(query)
+
+    def test_does_not_match_or_expose_secrets(self):
+        self.assertEqual(self._run_search("secret-github-password"), [])
+        self.assertEqual(self._run_search("JBSWY3DPEHPK3PXP"), [])
+        results = self._run_search("")
+        serialized = json.dumps(results)
+        for secret in ("secret-github-password", "secret-mail-password", "otpauth://", "JBSWY3DPEHPK3PXP"):
+            self.assertNotIn(secret, serialized)
+        for entry in results:
+            self.assertNotIn("password", entry)
+            self.assertNotIn("totp_uri", entry)
 
     def test_empty_query_returns_all_entries(self):
         self.assertEqual([e["name"] for e in self._run_search("")], ["GitHub", "Mail"])
