@@ -180,11 +180,16 @@ def _fetch_vault_items(vault):
         "--output", "json", "--show-secrets",
     )
     if r.returncode != 0:
-        return []
+        return None
     try:
-        raw_items = json.loads(r.stdout).get("items") or []
+        data = json.loads(r.stdout)
     except (json.JSONDecodeError, ValueError):
-        return []
+        return None
+    if not isinstance(data, dict):
+        return None
+    raw_items = data.get("items", [])
+    if not isinstance(raw_items, list):
+        return None
     entries = []
     for item in raw_items:
         parsed = _parse_entry(item, vault_name)
@@ -202,12 +207,19 @@ def search(query=""):
         return []
     terms = query.lower().split()
     results = []
+    any_succeeded = False
     with ThreadPoolExecutor(max_workers=min(len(vault_refs), 8)) as pool:
         for entries in pool.map(_fetch_vault_items, vault_refs):
+            if entries is None:
+                continue
+            any_succeeded = True
             for entry in entries:
                 if terms and not _matches_query(entry, terms):
                     continue
                 results.append(entry)
+    if not any_succeeded:
+        _clear_vault_cache()
+        return None
     return results
 
 

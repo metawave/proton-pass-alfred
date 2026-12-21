@@ -383,17 +383,26 @@ class FetchVaultItemsTests(unittest.TestCase):
         with patch.object(pass_core, "_cli_run", return_value=_cp(stdout=json.dumps(payload))):
             self.assertEqual(pass_core._fetch_vault_items((None, "Personal")), [])
 
+    def test_returns_empty_list_for_empty_vault(self):
+        with patch.object(pass_core, "_cli_run", return_value=_cp(stdout='{"items": []}')):
+            self.assertEqual(pass_core._fetch_vault_items((None, "Personal")), [])
+
     def test_returns_empty_list_when_items_key_missing(self):
         with patch.object(pass_core, "_cli_run", return_value=_cp(stdout='{"other": []}')):
             self.assertEqual(pass_core._fetch_vault_items((None, "Personal")), [])
 
-    def test_returns_empty_list_on_cli_failure(self):
+    def test_returns_none_on_cli_failure(self):
         with patch.object(pass_core, "_cli_run", return_value=_cp(returncode=1, stderr="boom")):
-            self.assertEqual(pass_core._fetch_vault_items((None, "Personal")), [])
+            self.assertIsNone(pass_core._fetch_vault_items((None, "Personal")))
 
-    def test_returns_empty_list_on_malformed_json(self):
+    def test_returns_none_on_malformed_json(self):
         with patch.object(pass_core, "_cli_run", return_value=_cp(stdout="not json")):
-            self.assertEqual(pass_core._fetch_vault_items((None, "Personal")), [])
+            self.assertIsNone(pass_core._fetch_vault_items((None, "Personal")))
+
+    def test_returns_none_on_unexpected_json_shape(self):
+        for payload in ("null", "[]", '{"items": null}'):
+            with patch.object(pass_core, "_cli_run", return_value=_cp(stdout=payload)):
+                self.assertIsNone(pass_core._fetch_vault_items((None, "Personal")))
 
     def test_addresses_vault_by_share_id(self):
         with patch.object(pass_core, "_cli_run", return_value=_cp(stdout='{"items": []}')) as m:
@@ -579,6 +588,53 @@ class SearchTests(unittest.TestCase):
     def test_returns_none_when_not_logged_in(self):
         with patch.object(pass_core, "_list_vaults", return_value=None):
             self.assertIsNone(pass_core.search(""))
+
+    def _with_cached_vaults(self, vaults):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cache_path = os.path.join(tmp.name, "vaults.json")
+        with open(cache_path, "w") as f:
+            json.dump(vaults, f)
+        cache_dir_patch = patch.object(pass_core, "_CACHE_DIR", tmp.name)
+        vault_cache_patch = patch.object(pass_core, "_VAULT_CACHE", cache_path)
+        cache_dir_patch.start()
+        vault_cache_patch.start()
+        self.addCleanup(cache_dir_patch.stop)
+        self.addCleanup(vault_cache_patch.stop)
+        return cache_path
+
+    def test_returns_none_and_invalidates_cache_when_cached_vaults_all_fail(self):
+        cache_path = self._with_cached_vaults([{"id": "v1", "name": "Personal"}, {"id": "v2", "name": "Work"}])
+        with patch.object(pass_core, "_cli_run", return_value=_cp(returncode=1, stderr="not logged in")) as cli_mock:
+            result = pass_core.search("")
+        self.assertIsNone(result)
+        self.assertFalse(os.path.exists(cache_path))
+        called_subcommands = [call.args[:2] for call in cli_mock.call_args_list]
+        self.assertEqual(called_subcommands, [("item", "list"), ("item", "list")])
+
+    def test_returns_empty_list_and_keeps_cache_when_all_vaults_are_empty(self):
+        cache_path = self._with_cached_vaults([{"id": "v1", "name": "Personal"}, {"id": "v2", "name": "Work"}])
+        with patch.object(pass_core, "_cli_run", return_value=_cp(stdout='{"items": []}')):
+            result = pass_core.search("")
+        self.assertEqual(result, [])
+        self.assertTrue(os.path.exists(cache_path))
+
+    def test_returns_partial_results_and_keeps_cache_when_one_vault_fails(self):
+        cache_path = self._with_cached_vaults([{"id": "v1", "name": "Personal"}, {"id": "v2", "name": "Work"}])
+        personal = [pass_core._parse_entry(item, "Personal") for item in self._items()["Personal"]]
+        entries_by_vault = {"Personal": personal, "Work": None}
+        with patch.object(pass_core, "_fetch_vault_items", side_effect=lambda vault: entries_by_vault[vault[1]]):
+            result = pass_core.search("")
+        self.assertEqual([e["name"] for e in result], ["GitHub"])
+        self.assertTrue(os.path.exists(cache_path))
+
+    def test_returns_empty_list_when_one_vault_is_empty_and_another_fails(self):
+        cache_path = self._with_cached_vaults([{"id": "v1", "name": "Personal"}, {"id": "v2", "name": "Work"}])
+        entries_by_vault = {"Personal": [], "Work": None}
+        with patch.object(pass_core, "_fetch_vault_items", side_effect=lambda vault: entries_by_vault[vault[1]]):
+            result = pass_core.search("")
+        self.assertEqual(result, [])
+        self.assertTrue(os.path.exists(cache_path))
 
 
 class FetchMissingIconsTests(unittest.TestCase):
