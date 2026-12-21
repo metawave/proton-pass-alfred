@@ -68,7 +68,7 @@ def _cli_secret(composite_id, *args):
     if not share_id or not item_id:
         return None
     r = _cli_run(*args, f"--share-id={share_id}", f"--item-id={item_id}")
-    return r.stdout.strip() if r.returncode == 0 else None
+    return r.stdout.removesuffix("\r\n").removesuffix("\n") if r.returncode == 0 else None
 
 
 def _clear_vault_cache():

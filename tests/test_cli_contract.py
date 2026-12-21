@@ -108,7 +108,7 @@ class PassCliOutputContractTests(unittest.TestCase):
             expected = json.loads(_fixture("item_totp_multiple.json"))["totp"]
             self.assertEqual(pass_core.get_totp("SHARE:ITEM"), expected)
 
-    def test_get_password_strips_trailing_newline(self):
+    def test_get_password_removes_trailing_newline(self):
         self.assertEqual(pass_core.get_password("SHARE:ITEM"), "dummy-password-1")
 
     def test_search_covers_every_vault_of_the_account(self):
