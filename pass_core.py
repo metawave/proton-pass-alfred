@@ -143,7 +143,8 @@ def _parse_entry(entry, vault_name):
     login = content.get("content", {}).get("Login", {})
     item_id = entry.get("id")
     share_id = entry.get("share_id")
-    if not item_id or not share_id:
+    state = entry.get("state")
+    if not item_id or not share_id or (state and state != "Active"):
         return None
     title = content.get("title") or ""
     email = login.get("email") or ""
@@ -170,7 +171,11 @@ def _matches_query(entry, terms):
 def _fetch_vault_items(vault_name):
     # pass-cli omits username, email, and urls without --show-secrets;
     # parse immediately so password, totp_uri, and other secrets are discarded right away.
-    r = _cli_run("item", "list", vault_name, "--filter-type", "login", "--output", "json", "--show-secrets")
+    r = _cli_run(
+        "item", "list", vault_name,
+        "--filter-type", "login", "--filter-state", "active",
+        "--output", "json", "--show-secrets",
+    )
     if r.returncode != 0:
         return []
     try:

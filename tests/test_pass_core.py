@@ -177,6 +177,10 @@ class ParseEntryTests(unittest.TestCase):
             "match": "GitHub alice alice@example.com https://github.com/login https://github.com Personal",
         })
 
+    def test_returns_none_for_non_active_state(self):
+        self.assertIsNone(pass_core._parse_entry(self._entry(state="Trashed"), "v"))
+        self.assertIsNotNone(pass_core._parse_entry(self._entry(state="Active"), "v"))
+
     def test_returns_none_when_ids_missing(self):
         self.assertIsNone(pass_core._parse_entry(self._entry(id=None), "v"))
         self.assertIsNone(pass_core._parse_entry(self._entry(share_id=None), "v"))
@@ -331,6 +335,24 @@ class FetchVaultItemsTests(unittest.TestCase):
         for secret in ("hunter2-secret-password", "otpauth://", "JBSWY3DPEHPK3PXP", "GEZDGNBVGY3TQOJQ", "private-note"):
             self.assertNotIn(secret, serialized)
 
+    def test_filters_to_active_state(self):
+        with patch.object(pass_core, "_cli_run", return_value=_cp(stdout='{"items": []}')) as m:
+            pass_core._fetch_vault_items("Personal")
+        args = m.call_args.args
+        self.assertEqual(args[args.index("--filter-state") + 1], "active")
+
+    def test_skips_trashed_items(self):
+        payload = {
+            "items": [
+                {"id": "i1", "share_id": "s1", "state": "Active", "content": {"title": "Active login"}},
+                {"id": "i2", "share_id": "s1", "state": "Trashed", "content": {"title": "Deleted login"}},
+                {"id": "i3", "share_id": "s1", "content": {"title": "Login without state"}},
+            ],
+        }
+        with patch.object(pass_core, "_cli_run", return_value=_cp(stdout=json.dumps(payload))):
+            items = pass_core._fetch_vault_items("Personal")
+        self.assertEqual([i["name"] for i in items], ["Active login", "Login without state"])
+
     def test_skips_items_without_ids(self):
         payload = {"items": [{"id": "i1"}, {"share_id": "s1"}]}
         with patch.object(pass_core, "_cli_run", return_value=_cp(stdout=json.dumps(payload))):
@@ -351,7 +373,11 @@ class FetchVaultItemsTests(unittest.TestCase):
     def test_filters_to_login_type(self):
         with patch.object(pass_core, "_cli_run", return_value=_cp(stdout='{"items": []}')) as m:
             pass_core._fetch_vault_items("Personal")
-        m.assert_called_once_with("item", "list", "Personal", "--filter-type", "login", "--output", "json", "--show-secrets")
+        m.assert_called_once_with(
+            "item", "list", "Personal",
+            "--filter-type", "login", "--filter-state", "active",
+            "--output", "json", "--show-secrets",
+        )
 
 
 class SearchTests(unittest.TestCase):
@@ -431,6 +457,40 @@ class SearchTests(unittest.TestCase):
     def test_matches_email_and_secondary_urls(self):
         self.assertEqual([e["name"] for e in self._run_search("alice@personal.example")], ["GitHub"])
         self.assertEqual([e["name"] for e in self._run_search("gist.github.com alice")], ["GitHub"])
+
+    def test_excludes_trashed_logins_from_results(self):
+        vaults = [{"name": "Personal"}]
+        items = [
+            {"id": "i1", "share_id": "s1", "state": "Active", "content": {"title": "GitHub"}},
+            {"id": "i2", "share_id": "s1", "state": "Trashed", "content": {"title": "GitHub old"}},
+        ]
+
+        def fake_cli(*args):
+            if "--filter-state" in args:
+                items_returned = [i for i in items if i["state"] == "Active"]
+            else:
+                items_returned = items
+            return _cp(stdout=json.dumps({"items": items_returned}))
+
+        with (
+            patch.object(pass_core, "_list_vaults", return_value=vaults),
+            patch.object(pass_core, "_cli_run", side_effect=fake_cli) as m,
+        ):
+            results = pass_core.search("github")
+        self.assertEqual([e["name"] for e in results], ["GitHub"])
+        self.assertIn("--filter-state", m.call_args.args)
+
+    def test_excludes_trashed_logins_even_if_cli_returns_them(self):
+        items = [
+            {"id": "i1", "share_id": "s1", "state": "Active", "content": {"title": "GitHub"}},
+            {"id": "i2", "share_id": "s1", "state": "Trashed", "content": {"title": "GitHub old"}},
+        ]
+        with (
+            patch.object(pass_core, "_list_vaults", return_value=[{"name": "Personal"}]),
+            patch.object(pass_core, "_cli_run", return_value=_cp(stdout=json.dumps({"items": items}))),
+        ):
+            results = pass_core.search("")
+        self.assertEqual([e["name"] for e in results], ["GitHub"])
 
     def test_returns_none_when_not_logged_in(self):
         with patch.object(pass_core, "_list_vaults", return_value=None):

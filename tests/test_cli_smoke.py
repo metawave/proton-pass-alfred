@@ -9,7 +9,7 @@ import pass_core
 
 _REQUIRE_VARIABLE = "REQUIRE_PASS_CLI"
 _HELP_TIMEOUT = 30
-_FLAGS_WITH_FIXED_VALUES = ("--output", "--filter-type")
+_FLAGS_WITH_FIXED_VALUES = ("--output", "--filter-type", "--filter-state")
 _COMPOSITE_ID = "SHARE_ID:ITEM_ID"
 
 
