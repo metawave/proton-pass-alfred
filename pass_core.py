@@ -68,7 +68,7 @@ def _cli_secret(composite_id, *args):
     if not share_id or not item_id:
         return None
     r = _cli_run(*args, f"--share-id={share_id}", f"--item-id={item_id}")
-    return r.stdout.strip() if r.returncode == 0 else None
+    return r.stdout.removesuffix("\r\n").removesuffix("\n") if r.returncode == 0 else None
 
 
 def _clear_vault_cache():
@@ -168,11 +168,14 @@ def _matches_query(entry, terms):
     return all(term in haystack for term in terms)
 
 
-def _fetch_vault_items(vault_name):
+def _fetch_vault_items(vault):
     # pass-cli omits username, email, and urls without --show-secrets;
     # parse immediately so password, totp_uri, and other secrets are discarded right away.
+    share_id, vault_name = vault
+    # Vault names are not unique, so address the vault by share_id when it is known.
+    selector = f"--share-id={share_id}" if share_id else vault_name
     r = _cli_run(
-        "item", "list", vault_name,
+        "item", "list", selector,
         "--filter-type", "login", "--filter-state", "active",
         "--output", "json", "--show-secrets",
     )
@@ -194,13 +197,13 @@ def search(query=""):
     vaults = _list_vaults()
     if vaults is None:
         return None
-    vault_names = [v["name"] for v in vaults if v.get("name")]
-    if not vault_names:
+    vault_refs = [(v.get("share_id"), v["name"]) for v in vaults if v.get("name")]
+    if not vault_refs:
         return []
     terms = query.lower().split()
     results = []
-    with ThreadPoolExecutor(max_workers=min(len(vault_names), 8)) as pool:
-        for entries in pool.map(_fetch_vault_items, vault_names):
+    with ThreadPoolExecutor(max_workers=min(len(vault_refs), 8)) as pool:
+        for entries in pool.map(_fetch_vault_items, vault_refs):
             for entry in entries:
                 if terms and not _matches_query(entry, terms):
                     continue

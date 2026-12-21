@@ -26,7 +26,8 @@ def _record_cli_calls_of_workflow():
             patch.object(pass_core, "_VAULT_CACHE", os.path.join(cache_dir, "vaults.json")):
         pass_core.unlock()
         pass_core.is_logged_in()
-        pass_core._fetch_vault_items("Personal")
+        pass_core._fetch_vault_items(("SHARE_ID", "Personal"))
+        pass_core._fetch_vault_items((None, "Personal"))
         pass_core.get_password(_COMPOSITE_ID)
         pass_core.get_totp(_COMPOSITE_ID)
         pass_core.lock()
